@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<!-- Veri kilidi: sayfa hiçbir sunucuya bağlanamaz, veri gönderemez -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Mail Oluştur</title>
+<link rel="stylesheet" href="css/stil.css">
+</head>
+<body>
+<nav id="menu" aria-label="Ana menü"></nav>
+<main>
+  <div class="ust">
+    <h1>Mail Oluştur</h1>
+    <div class="dugmeler"><button type="button" id="temizle">Temizle</button><button type="button" id="indir" class="ana" data-simge="indir">Outlook taslağını indir</button></div>
+  </div>
+  <div id="bilgi" class="panel" role="status" hidden></div>
+  <div class="olustur">
+    <section id="mail" class="panel" aria-label="Mail">
+      <div class="sira">
+        <label for="from">From</label>
+        <select id="from"></select>
+        <div class="dugmeler"><button type="button" id="gAc" data-simge="arti">Adres ekle</button><button type="button" id="gSil" class="sil">Sil</button></div>
+      </div>
+      <form id="gForm" class="ekleme" novalidate hidden>
+        <input id="gMail" type="email" placeholder="Gönderici mail adresi" aria-label="Gönderici mail adresi" autocomplete="off">
+        <input id="gAd" type="text" placeholder="Görünen ad (isteğe bağlı)" aria-label="Görünen ad" autocomplete="off">
+        <button class="ana">Kaydet</button><button type="button" id="gVazgec">Vazgeç</button>
+        <p id="gHata" class="hatayazi" role="alert"></p>
+      </form>
+      <div id="alicilar"></div>
+      <p id="uyari" hidden></p>
+      <div class="sira"><label for="konu">Konu</label><input id="konu" type="text" autocomplete="off"></div>
+      <div id="ekSatiri"><button type="button" id="ekSec" data-simge="arti">Dosya ekle</button><input id="dosyalar" type="file" multiple hidden><span id="ekler"></span></div>
+      <textarea id="metin" aria-label="Mail metni" placeholder="Mail metni"></textarea>
+    </section>
+    <aside id="etiketPanel" class="panel" aria-label="Etiketten adres ekle">
+      <h2>Etiketler</h2>
+      <div id="etiketler" class="liste"></div>
+      <div class="hedef">
+        <b id="hBaslik">Nereye eklensin?</b>
+        <div class="hedefler" role="radiogroup" aria-labelledby="hBaslik">
+          <label><input type="radio" name="hedef" value="to" checked> To</label>
+          <label><input type="radio" name="hedef" value="cc"> CC</label>
+          <label><input type="radio" name="hedef" value="bcc"> BCC</label>
+        </div>
+        <p id="eslesen" class="soluk" role="status"></p>
+        <button type="button" id="ekle" class="ana" data-simge="arti">Ekle</button>
+      </div>
+    </aside>
+  </div>
+</main>
+
+<script src="js/depo.js"></script>
+<script src="js/ortak.js"></script>
+<script src="js/taslak.js"></script>
+<script>
+  'use strict';
+  const { $, kacis } = Ortak;
+  const ALANLAR = { to: 'To', cc: 'CC', bcc: 'BCC' };
+  const TASLAK = 'mail-programi-taslak'; // ekranlar arasında gezerken yazılanlar kaybolmasın
+  const bosTaslak = () => ({ to: [], cc: [], bcc: [], konu: '', metin: '' });
+  let taslak = Object.assign(bosTaslak(), JSON.parse(sessionStorage.getItem(TASLAK) || '{}'));
+  let ekler = [];
+
+  const sakla = () => { try { sessionStorage.setItem(TASLAK, JSON.stringify(taslak)); } catch (e) { /* yalnızca kolaylık, kaybı engel değil */ } };
+
+  // ---------- Alıcı kutuları ----------
+  $('alicilar').innerHTML = Object.entries(ALANLAR).map(([k, ad]) => '<div class="sira"><label for="y_' + k + '">' + ad + '</label><div class="adresler" data-alan="' + k + '">' +
+    '<input id="y_' + k + '" type="text" autocomplete="off"></div><button type="button" data-bosalt="' + k + '">Boşalt</button></div>').join('');
+
+  function alicilariCiz() {
+    const sahip = new Map(); // mail -> cari kodları
+    Ortak.veri.adresler.forEach((a) => {
+      const m = Depo.mailSade(a.mail);
+      sahip.set(m, (sahip.get(m) || new Set()).add(a.kod));
+    });
+    const kodlar = (m) => [...(sahip.get(Depo.mailSade(m)) || [])];
+    for (const k in ALANLAR) {
+      const kutu = document.querySelector('.adresler[data-alan=' + k + ']');
+      kutu.querySelectorAll('.kisi').forEach((x) => x.remove());
+      kutu.querySelector('input').insertAdjacentHTML('beforebegin', taslak[k].map((m, i) => '<span class="kisi" title="' + kacis(kodlar(m).map((c) => Ortak.veri.cariler[c].ad).join(', ')) + '">' + kacis(m) +
+        '<button type="button" data-no="' + i + '" aria-label="' + kacis(m) + ' adresini çıkar">✕</button></span>').join(''));
+      document.querySelector('[data-bosalt=' + k + ']').disabled = !taslak[k].length;
+    }
+    const gorunen = new Set([...taslak.to, ...taslak.cc].flatMap(kodlar));
+    $('uyari').hidden = gorunen.size < 2;
+    $('uyari').textContent = 'To ve CC\'de ' + gorunen.size + ' farklı müşterinin adresi var, birbirlerinin adreslerini görürler. Gizlemek için BCC kullan.';
+  }
+
+  /* Bir adres mailde yalnızca bir kez yer alır. */
+  function adresEkle(alan, mailler) {
+    const var_ = new Set([...taslak.to, ...taslak.cc, ...taslak.bcc].map(Depo.mailSade));
+    let eklenen = 0;
+    for (const m of mailler) {
+      if (var_.has(Depo.mailSade(m))) continue;
+      var_.add(Depo.mailSade(m));
+      taslak[alan].push(m);
+      eklenen++;
+    }
+    sakla();
+    alicilariCiz();
+    return eklenen;
+  }
+
+  /* Kutuya yazılanı adrese çevirir; geçersiz kalan metin kutuda durur. */
+  function yazilaniAl(alan) {
+    const g = $('y_' + alan);
+    const p = g.value.split(/[;,\s]+/).map((x) => x.replace(/^<|>$/g, '')).filter(Boolean);
+    if (!p.length) { g.value = ''; return true; }
+    const kotu = p.filter((x) => !Depo.mailGecerli(x));
+    adresEkle(alan, p.filter(Depo.mailGecerli));
+    g.value = kotu.join('; ');
+    if (kotu.length) Ortak.bilgi(ALANLAR[alan] + ' kutusunda geçersiz adres var: ' + kotu.join(', '), [], true);
+    return !kotu.length;
+  }
+
+  $('alicilar').onclick = (e) => {
+    const d = e.target.dataset, kutu = e.target.closest('.adresler');
+    if (d.bosalt) taslak[d.bosalt] = [];
+    else if (d.no) taslak[kutu.dataset.alan].splice(+d.no, 1);
+    else { if (kutu) kutu.querySelector('input').focus(); return; }
+    sakla();
+    alicilariCiz();
+    $('y_' + (d.bosalt || kutu.dataset.alan)).focus();
+  };
+  $('alicilar').onkeydown = (e) => {
+    if (e.target.tagName !== 'INPUT') return;
+    const alan = e.target.id.slice(2);
+    if (['Enter', ';', ','].includes(e.key)) { e.preventDefault(); yazilaniAl(alan); }
+    else if (e.key === 'Backspace' && !e.target.value && taslak[alan].length) { taslak[alan].pop(); sakla(); alicilariCiz(); }
+  };
+  $('alicilar').addEventListener('focusout', (e) => { if (e.target.tagName === 'INPUT') yazilaniAl(e.target.id.slice(2)); });
+
+  // ---------- Etiketten ekleme ----------
+  const secilen = () => Ortak.veri.filtreler.map((f) => [f, Ortak.secilenler($('etiketler'), f)]).filter(([, s]) => s.length);
+  function eslesenler() {
+    const s = secilen();
+    if (!s.length) return [];
+    const uyan = Ortak.veri.adresler.filter((a) => s.every(([f, l]) => ((f.kapsam === 'cari' ? Ortak.veri.cariler[a.kod] : a).secim[f.id] || []).some((x) => l.includes(x))));
+    return [...new Map(uyan.map((a) => [Depo.mailSade(a.mail), a.mail])).values()];
+  }
+  function eslesenYaz() {
+    const n = eslesenler().length;
+    $('eslesen').textContent = !secilen().length ? 'Yukarıdan seçenek işaretle.' : n ? n + ' mail adresi bulundu.' : 'Bu seçime uyan mail adresi yok.';
+    $('ekle').disabled = !n;
+  }
+  function etiketleriCiz() {
+    const onceki = new Map([...$('etiketler').querySelectorAll('input:checked')].map((k) => [k.dataset.f + '|' + k.parentNode.textContent.trim(), 1]));
+    $('etiketler').innerHTML = Ortak.veri.filtreler.map((f) => Ortak.secimKutulari(f, f.secenekler.filter((s) => onceki.has(f.id + '|' + s)))).join('') ||
+      '<p class="soluk">Henüz etiket yok. Müşteriler ekranından "Etiket ekle" ile açabilirsin.</p>';
+    eslesenYaz();
+  }
+  $('etiketler').onchange = eslesenYaz;
+  $('ekle').onclick = () => {
+    const alan = document.querySelector('[name=hedef]:checked').value, m = eslesenler();
+    const n = adresEkle(alan, m);
+    Ortak.bilgi(n + ' adres ' + ALANLAR[alan] + ' kutusuna eklendi.' + (m.length > n ? ' ' + (m.length - n) + ' adres mailde zaten vardı.' : ''));
+  };
+
+  // ---------- Gönderici ----------
+  function gondericiCiz() {
+    const v = Ortak.veri;
+    $('from').innerHTML = '<option value="">' + (v.gondericiler.length ? 'Gönderici seç' : 'Kayıtlı gönderici yok') + '</option>' +
+      v.gondericiler.map((g) => '<option value="' + kacis(g.id) + '">' + kacis(g.ad ? g.ad + ' <' + g.mail + '>' : g.mail) + '</option>').join('');
+    $('from').value = v.gondericiler.some((g) => g.id === v.gonderici) ? v.gonderici : '';
+    $('gSil').disabled = !$('from').value;
+  }
+  const dene = (is) => { try { is(); } catch (x) { Ortak.bilgi(x.message, [], true); } };
+  $('from').onchange = () => { const id = $('from').value; dene(() => Ortak.degistir((v) => { v.gonderici = id; })); };
+  const gKapat = () => { $('gForm').hidden = true; $('gForm').reset(); $('gHata').textContent = ''; $('gAc').focus(); };
+  $('gAc').onclick = () => { $('gForm').hidden = false; $('gMail').focus(); };
+  $('gVazgec').onclick = gKapat;
+  $('gForm').onsubmit = (e) => {
+    e.preventDefault();
+    const mail = $('gMail').value.trim(), ad = $('gAd').value.trim();
+    const hata = (m) => { $('gHata').textContent = m; $('gMail').focus(); };
+    if (!Depo.mailGecerli(mail)) return hata('Geçerli bir mail adresi yaz.');
+    if (Depo.oku().gondericiler.some((g) => Depo.mailSade(g.mail) === Depo.mailSade(mail))) return hata('Bu gönderici zaten kayıtlı.');
+    dene(() => {
+      const id = Depo.yeniId();
+      Ortak.degistir((v) => { v.gondericiler.push({ id, ad, mail }); v.gonderici = id; });
+      gKapat();
+    });
+  };
+  $('gSil').onclick = () => {
+    const g = Ortak.veri.gondericiler.find((x) => x.id === $('from').value);
+    if (!confirm(g.mail + '\n\nBu gönderici listeden silinsin mi?')) return;
+    dene(() => Ortak.degistir((v) => { v.gondericiler = v.gondericiler.filter((x) => x.id !== g.id); v.gonderici = ''; }));
+  };
+
+  // ---------- Konu, metin, ekler ----------
+  for (const k of ['konu', 'metin']) {
+    $(k).value = taslak[k];
+    $(k).oninput = () => { taslak[k] = $(k).value; sakla(); };
+  }
+  const eklerCiz = () => {
+    $('ekler').innerHTML = ekler.map((f, i) => '<span class="kisi">' + kacis(f.name) + '<button type="button" data-no="' + i + '" aria-label="' + kacis(f.name) + ' dosyasını çıkar">✕</button></span> ').join('');
+  };
+  $('ekSec').onclick = () => $('dosyalar').click();
+  $('dosyalar').onchange = () => { ekler.push(...$('dosyalar').files); $('dosyalar').value = ''; eklerCiz(); };
+  $('ekler').onclick = (e) => { if (e.target.dataset.no) { ekler.splice(+e.target.dataset.no, 1); eklerCiz(); } };
+
+  $('temizle').onclick = () => {
+    if (!confirm('Alıcılar, konu, metin ve ekler temizlensin mi?')) return;
+    taslak = bosTaslak();
+    ekler = [];
+    ['konu', 'metin', 'y_to', 'y_cc', 'y_bcc'].forEach((id) => { $(id).value = ''; });
+    sakla();
+    alicilariCiz();
+    eklerCiz();
+  };
+
+  async function mailHazirla() {
+    const kisi = (mail) => ({ mail });
+    const g = Ortak.veri.gondericiler.find((x) => x.id === $('from').value);
+    return {
+      gonderen: g, konu: taslak.konu.trim(),
+      kime: taslak.to.map(kisi), cc: taslak.cc.map(kisi), bcc: taslak.bcc.map(kisi),
+      html: '<div style="font-family:Calibri,sans-serif;font-size:11pt">' + kacis(taslak.metin).replace(/\r?\n/g, '<br>') + '</div>',
+      ekler: await Promise.all(ekler.map(async (f) => ({ ad: f.name, tur: f.type, veri: new Uint8Array(await f.arrayBuffer()) })))
+    };
+  }
+  $('indir').onclick = async () => {
+    if (!Object.keys(ALANLAR).map(yazilaniAl).every(Boolean)) return;
+    if (!taslak.to.length && !taslak.cc.length && !taslak.bcc.length) return Ortak.bilgi('Önce To, CC veya BCC kutusuna adres ekle.', [], true);
+    try {
+      const veri = Taslak.msgOlustur(await mailHazirla());
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([veri], { type: 'application/vnd.ms-outlook' }));
+      a.download = (taslak.konu.replace(/[\\/:*?"<>|\x00-\x1f]+/g, ' ').trim().slice(0, 80) || 'taslak') + '.msg';
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+      Ortak.bilgi('Taslak indirildi. Dosyayı Outlook\'ta Taslaklar klasörüne sürükle.');
+    } catch (x) { Ortak.bilgi('Taslak oluşturulamadı: ' + x.message, [], true); }
+  };
+
+  Ortak.baslat(() => { alicilariCiz(); etiketleriCiz(); gondericiCiz(); });
+</script>
+</body>
+</html>

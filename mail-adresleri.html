@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<!-- Veri kilidi: sayfa hiçbir sunucuya bağlanamaz, veri gönderemez -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Mail Adresleri</title>
+<link rel="stylesheet" href="css/stil.css">
+</head>
+<body>
+<nav id="menu" aria-label="Ana menü"></nav>
+<main>
+  <div class="ust">
+    <h1>Mail Adresleri</h1>
+    <div class="dugmeler"><span id="excel"></span><button type="button" id="ekle" class="ana" data-simge="arti">Adres ekle</button></div>
+  </div>
+  <div id="bilgi" class="panel" role="status" hidden></div>
+  <div class="panel arac">
+    <input id="ara" type="search" placeholder="Cari kodu, cari adı veya mail adresi ara" aria-label="Ara">
+    <div id="filtreler"></div>
+  </div>
+  <p id="sayi" class="soluk"></p>
+  <div class="panel tablo">
+    <table id="tablo"><thead></thead><tbody></tbody></table>
+    <div id="bos" class="bos"></div>
+  </div>
+</main>
+
+<dialog id="pencere" aria-labelledby="pBaslik">
+  <form id="form" novalidate>
+    <h2 id="pBaslik"></h2>
+    <label class="alan">Cari kodu <input id="fKod" type="text" list="kodlar" autocomplete="off"></label>
+    <datalist id="kodlar"></datalist>
+    <label class="alan">Cari adı <input id="fAd" type="text" autocomplete="off"></label>
+    <label class="alan">Mail adresi <input id="fMail" type="email" autocomplete="off"></label>
+    <div id="fSecim"></div>
+    <p id="fHata" class="hatayazi" role="alert"></p>
+    <div class="dugmeler"><button type="button" id="vazgec">Vazgeç</button><button class="ana">Kaydet</button></div>
+  </form>
+</dialog>
+
+<script src="js/depo.js"></script>
+<script src="js/excel.js"></script>
+<script src="js/ortak.js"></script>
+<script>
+  'use strict';
+  const { $, kacis, kiyas } = Ortak;
+  const filtre = Ortak.etiketCubugu($('filtreler'), 'mail');
+  const sira = Ortak.siralama($('tablo'), 'ad');
+  let duzenlenen = null;
+
+  const cariAd = (a) => Ortak.veri.cariler[a.kod].ad;
+  const secimler = (a, f) => (f.kapsam === 'cari' ? Ortak.veri.cariler[a.kod] : a).secim[f.id] || [];
+
+  function ciz() {
+    const veri = Ortak.veri;
+    filtre.ciz();
+    const aranan = Depo.sade($('ara').value);
+    const liste = veri.adresler.filter((a) => (!aranan || Depo.sade(a.kod + ' ' + cariAd(a) + ' ' + a.mail).includes(aranan)) && filtre.uyar((f) => secimler(a, f)));
+    const deger = (a) => sira.sutun === 'ad' ? cariAd(a) : a[sira.sutun];
+    liste.sort((a, b) => sira.yon * kiyas(deger(a), deger(b)) || kiyas(cariAd(a), cariAd(b)) || kiyas(a.mail, b.mail));
+
+    sira.baslik([['kod', 'Cari Kodu'], ['ad', 'Cari Adı'], ['mail', 'Mail Adresi']]);
+    $('tablo').tBodies[0].innerHTML = liste.map((a) => '<tr><td class="kod">' + kacis(a.kod) + '</td><td>' + kacis(cariAd(a)) + '</td><td class="mail">' + kacis(a.mail) +
+      '</td><td class="islem"><button type="button" class="kucuk" data-duzenle="' + a.id + '">Düzenle</button> <button type="button" class="kucuk sil" data-sil="' + a.id + '">Sil</button></td></tr>').join('');
+    const toplam = veri.adresler.length;
+    $('tablo').hidden = !liste.length;
+    $('bos').hidden = !!liste.length;
+    $('bos').textContent = toplam ? 'Bu arama veya filtreye uyan adres yok.' : 'Henüz mail adresi yok. "Adres ekle" ile tek tek gir veya "Excel\'den yükle" ile listeni aktar.';
+    $('sayi').textContent = toplam ? (liste.length === toplam ? '' : toplam + ' adresten ') + liste.length + ' adres, ' + new Set(liste.map((a) => a.kod)).size + ' müşteri' : '';
+  }
+
+  function pencereAc(a, kod) {
+    duzenlenen = a ? a.id : null;
+    $('pBaslik').textContent = a ? 'Adresi düzenle' : 'Adres ekle';
+    $('fKod').value = a ? a.kod : kod || '';
+    $('fAd').value = a ? cariAd(a) : '';
+    $('fMail').value = a ? a.mail : '';
+    $('fHata').textContent = '';
+    $('kodlar').innerHTML = Object.entries(Ortak.veri.cariler).map(([k, c]) => '<option value="' + kacis(k) + '">' + kacis(c.ad) + '</option>').join('');
+    $('fSecim').innerHTML = Ortak.veri.filtreler.map((f) => Ortak.secimKutulari(f, a ? secimler(a, f) : [], f.kapsam === 'cari' ? ' (müşterinin tüm adresleri)' : '')).join('');
+    if (kod) $('fKod').onchange();
+    $('pencere').showModal();
+    if (kod) $('fMail').focus();
+  }
+
+  // Kayıtlı bir cari kodu yazılınca adını ve müşteriye bağlı seçimlerini getirir
+  $('fKod').onchange = () => {
+    const c = Ortak.veri.cariler[$('fKod').value.trim()];
+    if (!c) return;
+    $('fAd').value = c.ad;
+    Ortak.veri.filtreler.filter((f) => f.kapsam === 'cari').forEach((f) =>
+      Ortak.kutular($('fSecim'), f).forEach((k) => { k.checked = (c.secim[f.id] || []).includes(f.secenekler[+k.dataset.no]); }));
+  };
+
+  $('form').onsubmit = (e) => {
+    e.preventDefault();
+    const kod = $('fKod').value.trim(), ad = $('fAd').value.trim(), mail = $('fMail').value.trim();
+    const hata = (m, id) => { $('fHata').textContent = m; if (id) $(id).focus(); };
+    if (!kod) return hata('Cari kodunu yaz.', 'fKod');
+    if (!ad) return hata('Cari adını yaz.', 'fAd');
+    if (!Depo.mailGecerli(mail)) return hata('Geçerli bir mail adresi yaz.', 'fMail');
+    const ayni = Depo.bul(Depo.oku(), kod, mail);
+    if (ayni && ayni.id !== duzenlenen) return hata('Bu adres bu müşteride zaten kayıtlı.', 'fMail');
+    try {
+      Ortak.degistir((v) => {
+        const cari = v.cariler[kod] = v.cariler[kod] || { ad, secim: {} };
+        cari.ad = ad;
+        let a = v.adresler.find((x) => x.id === duzenlenen);
+        if (!a) { a = { id: Depo.yeniId(), secim: {} }; v.adresler.push(a); }
+        Object.assign(a, { kod, mail });
+        for (const f of v.filtreler) (f.kapsam === 'cari' ? cari : a).secim[f.id] = Ortak.secilenler($('fSecim'), f);
+      });
+      $('pencere').close();
+    } catch (x) { hata(x.message); }
+  };
+
+  $('tablo').onclick = (e) => {
+    const d = e.target.dataset;
+    if (d.sira) sira.tikla(d.sira);
+    else if (d.duzenle) pencereAc(Ortak.veri.adresler.find((a) => a.id === d.duzenle));
+    else if (d.sil) {
+      const a = Ortak.veri.adresler.find((x) => x.id === d.sil);
+      if (!confirm(a.mail + '\n' + cariAd(a) + '\n\nBu adres silinsin mi?')) return;
+      try { Ortak.degistir((v) => { v.adresler = v.adresler.filter((x) => x.id !== a.id); }); Ortak.bilgi(a.mail + ' silindi.'); }
+      catch (x) { Ortak.bilgi(x.message, [], true); }
+    }
+  };
+
+  $('ekle').onclick = () => pencereAc(null);
+  $('vazgec').onclick = () => $('pencere').close();
+  $('ara').oninput = ciz;
+  Ortak.excelKur();
+  Ortak.baslat(ciz);
+
+  // Müşteriler ekranından gelen bağlantılar: #ekle=KOD, #duzenle=ID
+  const istek = new URLSearchParams(location.hash.slice(1).replace(/\+/g, '%2B'));
+  if (location.hash) history.replaceState(null, '', location.pathname);
+  if (istek.get('ekle')) pencereAc(null, istek.get('ekle'));
+  const istenen = Ortak.veri.adresler.find((a) => a.id === istek.get('duzenle'));
+  if (istenen) pencereAc(istenen);
+</script>
+</body>
+</html>
